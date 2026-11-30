@@ -75,6 +75,9 @@ async function getConfirmedItems(source, messageId, deadline) {
     if (body?.source_id === source.id && body.telegram_chat_id === chatId
       && body.telegram_message_id === messageId && Array.isArray(body.confirmed_items)
       && body.confirmed_items.every(i => Number.isInteger(i) && i >= 0 && i <= 99)) {
+      if (body.confirmed_items.length) {
+        console.log(`Retomada da mensagem ${messageId}: ${body.confirmed_items.length} itens já confirmados.`);
+      }
       return new Set(body.confirmed_items);
     }
   } catch {
