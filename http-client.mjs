@@ -21,6 +21,10 @@ export function createRequestJson({ headers, fetchImpl = fetch, sleep = (ms) => 
         } else if (!res.ok) {
           // 409 means another attempt may still be running. Never treat it as success.
           await res.body?.cancel();
+          const hint = res.headers.get('retry-after');
+          if (res.status === 409 && retrySafe && /^[1-9]\d{0,2}$/.test(hint) && Number(hint) <= 600) {
+            return { status: 409, body: null, retryAt: now() + Number(hint) * 1000 };
+          }
           return { status: res.status, body: null };
         } else {
           return { status: res.status, body: await res.json() };

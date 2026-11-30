@@ -108,6 +108,13 @@ async function ingest(payload, deadline) {
     // The backend deduplicates by chat/message/item and returns 409 for an active claim.
     retrySafe,
   });
+  if (response.retryAt && retrySafe) {
+    const error = new Error(`${operation}: HTTP 409 com reserva ativa`);
+    error.reservation = {
+      retryAt: response.retryAt, messageId: payload.telegram_message_id, itemIndex: payload.telegram_item_index,
+    };
+    throw error;
+  }
   requireOk(response, operation);
 }
 
@@ -139,6 +146,18 @@ try {
   const firstPassDeadline = Date.now() + 9 * 60_000;
   const recoveryDeadline = firstPassDeadline + 7 * 60_000;
   const pendingIds = new Set();
+  const reserved = new Map();
+  const claimDeadline = recoveryDeadline + 12 * 60_000;
+
+  function recordError(source, err) {
+    if (err.reservation) {
+      reserved.set(String(source.id), err.reservation);
+      console.warn(`Grupo ${source.telegram_ref}: ${err.message}. Retomada após o vencimento.`);
+    } else {
+      failed++;
+      console.error(`Erro no grupo ${source.telegram_ref}:`, err.message);
+    }
+  }
   for (const [index, source] of sources.entries()) {
     // Divide o tempo restante entre as fontes para um pico em uma delas não monopolizar a rodada.
     const remaining = firstPassDeadline - Date.now();
@@ -166,8 +185,7 @@ try {
       console.log(`Grupo ${source.telegram_ref}: ${JSON.stringify(result)}`);
       if (result.partial) pendingIds.add(String(source.id));
     } catch (err) {
-      failed++;
-      console.error(`Erro no grupo ${source.telegram_ref}:`, err.message);
+      recordError(source, err);
     }
   }
   if (TELEGRAM_READ_ONLY !== "1") {
@@ -185,14 +203,39 @@ try {
               console.warn("::warning::Uma fonte terminou a recuperação com mensagens restantes. Veja o resultado da recuperação no log.");
             }
           } catch (err) {
-            failed++;
-            console.error(`Erro na recuperação ${source.telegram_ref}:`, err.message);
+            recordError(source, err);
           }
         },
       });
     } catch (err) {
       failed++;
       console.error("Erro ao preparar recuperação:", err.message);
+    }
+    // Other channels finish first. Each deferred source gets at most one extra pass.
+    const due = [...reserved.entries()].sort((a, b) => a[1].retryAt - b[1].retryAt);
+    for (const [index, [sourceId, { retryAt, messageId, itemIndex }]] of due.entries()) {
+      try {
+        const start = Math.max(Date.now(), retryAt);
+        const deadline = start + Math.floor((claimDeadline - start) / (due.length - index));
+        if (deadline - start <= INGEST_TIMEOUT_MS) throw new Error("sem tempo para retomar a reserva");
+        if (start > Date.now()) await new Promise(resolve => setTimeout(resolve, start - Date.now()));
+        const source = (await getSources()).find(s => String(s.id) === sourceId);
+        if (!source) continue;
+        if (deadline - Date.now() <= INGEST_TIMEOUT_MS) throw new Error("prazo da reserva esgotado");
+        const result = await processSource({
+          client, source, ingest, getConfirmedItems, checkpoint: updateLastSeen, progress: reportMetrics,
+          minIngestBudgetMs: INGEST_TIMEOUT_MS, deadline,
+        });
+        console.log(`Retomada após reserva ${source.telegram_ref}: ${JSON.stringify(result)}`);
+        if (result.partial) {
+          const confirmed = await getConfirmedItems(source, messageId, claimDeadline);
+          if (!confirmed.has(itemIndex)) throw new Error(`mensagem ${messageId} item ${itemIndex} ainda sem confirmação`);
+          console.warn("::warning::A retomada terminou com mensagens restantes.");
+        }
+      } catch (err) {
+        failed++;
+        console.error(`Erro após aguardar a reserva da fonte ${sourceId}:`, err.message);
+      }
     }
   }
 } finally {

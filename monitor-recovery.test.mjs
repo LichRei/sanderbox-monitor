@@ -52,3 +52,19 @@ test('retoma também um item pendente antes de um índice já confirmado', () =>
   assert.deepEqual(next.attempts, ['@fixture/12/0']);
   assert.equal(next.state.checkpoint, 12);
 });
+
+test('aguarda a reserva e conclui a mensagem na mesma rodada sem repetir o primeiro item', () => {
+  const res = run({ checkpoint: 10, offers: [], advertiseLease: true, releaseClaim: true }, true);
+  assert.equal(res.status, 0);
+  assert.equal(res.state.checkpoint, 12);
+  assert.deepEqual(res.attempts, ['@fixture/12/0', '@fixture/12/1', '@fixture/12/1', '@fixture/12/1']);
+  assert.equal(res.state.offers.length, 2);
+});
+
+test('uma reserva que continua ativa após a espera ainda gera alerta e preserva o marcador', () => {
+  const res = run({ checkpoint: 10, offers: [], advertiseLease: true }, true);
+  assert.equal(res.status, 1);
+  assert.equal(res.state.checkpoint, 11);
+  assert.match(res.errors, /Erro após aguardar a reserva/);
+  assert.equal(res.attempts.length, 4);
+});
