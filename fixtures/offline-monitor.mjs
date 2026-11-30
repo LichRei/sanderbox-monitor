@@ -26,6 +26,13 @@ globalThis.fetch = async (input, init) => {
   if (url.origin !== 'https://monitor.invalid') throw Error('Unexpected origin');
   const body = init?.body ? JSON.parse(init.body) : null;
   if (url.pathname === '/api/public/sources') {
+    if (url.searchParams.has('telegram_message_id')) {
+      const { source_id, telegram_chat_id, telegram_message_id } = Object.fromEntries(url.searchParams);
+      if (state.lookupFailure) return new Response(null, { status: 503 });
+      const prefix = telegram_chat_id + '/' + telegram_message_id + '/';
+      return Response.json({ source_id, telegram_chat_id, telegram_message_id: Number(telegram_message_id),
+        confirmed_items: (state.confirmed ?? []).filter(key => key.startsWith(prefix)).map(key => Number(key.slice(prefix.length))) });
+    }
     if (!body) return Response.json([{ id: 'source', telegram_ref: '@fixture', last_seen_id: state.checkpoint }]);
     state.checkpoint = body.last_seen_id;
   } else if (url.pathname === '/api/public/metrics') {
@@ -39,6 +46,8 @@ globalThis.fetch = async (input, init) => {
       const status = attempts.filter(k => k === key).length === 1 ? 522 : 409;
       return new Response('Fixture privada', { status });
     }
+    state.confirmed ??= [];
+    if (!state.confirmed.includes(key)) state.confirmed.push(key);
   } else {
     throw Error('Unexpected path');
   }

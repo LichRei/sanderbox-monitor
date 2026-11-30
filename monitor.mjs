@@ -62,6 +62,31 @@ async function getSources() {
   return sources;
 }
 
+async function getConfirmedItems(source, messageId, deadline) {
+  const url = new URL(SOURCES_ENDPOINT);
+  const chatId = String(source.telegram_chat_id ?? source.telegram_ref);
+  url.searchParams.set("source_id", source.id);
+  url.searchParams.set("telegram_chat_id", chatId);
+  url.searchParams.set("telegram_message_id", messageId);
+  try {
+    const { body } = await requestJson(url, undefined, {
+      operation: "sources/confirmed-items", timeoutMs: 3_000, deadline,
+    });
+    if (body?.source_id === source.id && body.telegram_chat_id === chatId
+      && body.telegram_message_id === messageId && Array.isArray(body.confirmed_items)
+      && body.confirmed_items.every(i => Number.isInteger(i) && i >= 0 && i <= 99)) {
+      if (body.confirmed_items.length) {
+        console.log(`Retomada da mensagem ${messageId}: ${body.confirmed_items.length} itens já confirmados.`);
+      }
+      return new Set(body.confirmed_items);
+    }
+  } catch {
+    // The regular ingestion endpoint checks each item's identity before processing it.
+  }
+  console.warn("Confirmações anteriores indisponíveis. Verificando cada item pela ingestão.");
+  return new Set();
+}
+
 async function updateLastSeen(id, lastSeenId) {
   const response = await requestJson(SOURCES_ENDPOINT, {
     method: "POST",
@@ -131,7 +156,7 @@ try {
       const result = await processSource({
         client,
         source,
-        ingest,
+        ingest, getConfirmedItems,
         // Não comece uma escrita que o prazo da fonte abortaria prematuramente.
         minIngestBudgetMs: INGEST_TIMEOUT_MS,
         checkpoint: updateLastSeen,
@@ -152,7 +177,7 @@ try {
         process: async (source, sourceDeadline) => {
           try {
             const result = await processSource({
-              client, source, ingest, checkpoint: updateLastSeen, progress: reportMetrics,
+              client, source, ingest, getConfirmedItems, checkpoint: updateLastSeen, progress: reportMetrics,
               minIngestBudgetMs: INGEST_TIMEOUT_MS, deadline: sourceDeadline,
             });
             console.log(`Recuperação ${source.telegram_ref}: ${JSON.stringify(result)}`);

@@ -11,7 +11,7 @@ function parsePrice(text) {
   return Number.isFinite(price) && price > 0 ? price : null;
 }
 
-export async function processSource({ client, source, ingest, checkpoint, progress, deadline, minIngestBudgetMs = 0 }) {
+export async function processSource({ client, source, ingest, getConfirmedItems, checkpoint, progress, deadline, minIngestBudgetMs = 0 }) {
   let lastId = Number(source.last_seen_id) || 0;
   if (lastId === 0) {
     const [latest] = await client.getMessages(source.telegram_ref, { limit: 1 });
@@ -32,7 +32,12 @@ export async function processSource({ client, source, ingest, checkpoint, progre
     for await (const message of history) {
       if (message.id <= lastId) continue;
       const blocks = extractOfferBlocks(message.message || "");
+      // Only the first message above the saved checkpoint can be partially processed.
+      const confirmed = messages === 0 && blocks.length > 1 && getConfirmedItems
+        && deadline - Date.now() > minIngestBudgetMs
+        ? await getConfirmedItems(source, message.id, deadline) : null;
       for (const [index, block] of blocks.entries()) {
+        if (confirmed?.has(index)) continue;
         if (deadline - Date.now() <= minIngestBudgetMs) {
           partial = true;
           return { messages, accepted, partial };

@@ -29,9 +29,26 @@ test('retoma mensagem com dois itens após 522 e reserva ativa, pelo ponto de en
   const next = run(first.state, false);
   assert.equal(next.status, 0);
   assert.equal(next.state.checkpoint, 12);
-  assert.deepEqual(next.attempts, keys);
+  assert.deepEqual(next.attempts, [keys[1]]);
   assert.deepEqual(next.state.offers, keys);
   for (const result of [first, next]) {
     assert.deepEqual(result.metrics, [{ source_id: 'source', total_mensagens: 1 }]);
   }
+});
+
+
+test('mantém o processamento seguro quando a consulta de confirmações está indisponível', () => {
+  const first = run({ checkpoint: 10, offers: [], lookupFailure: true }, true);
+  const next = run(first.state, false);
+  assert.equal(next.status, 0);
+  assert.equal(next.state.checkpoint, 12);
+  assert.deepEqual(next.attempts, ['@fixture/12/0', '@fixture/12/1']);
+  assert.equal(next.state.offers.length, 2);
+});
+
+test('retoma também um item pendente antes de um índice já confirmado', () => {
+  const next = run({ checkpoint: 11, offers: ['@fixture/12/1'], confirmed: ['@fixture/12/1'] }, false);
+  assert.equal(next.status, 0);
+  assert.deepEqual(next.attempts, ['@fixture/12/0']);
+  assert.equal(next.state.checkpoint, 12);
 });
