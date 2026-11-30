@@ -43,8 +43,12 @@ globalThis.fetch = async (input, init) => {
     if (!state.offers.includes(key)) state.offers.push(key);
     // The write took effect, but the reply was lost. The next try sees the active claim.
     if (body.telegram_item_index === 1 && process.env.FIXTURE_FAIL === '1') {
-      const status = attempts.filter(k => k === key).length === 1 ? 522 : 409;
-      return new Response('Fixture privada', { status });
+      const count = attempts.filter(k => k === key).length;
+      if (count === 1) return new Response('Fixture privada', { status: 522 });
+      if (!state.releaseClaim || count === 2) {
+        const headers = state.advertiseLease ? { 'retry-after': '1' } : {};
+        return new Response('Fixture privada', { status: 409, headers });
+      }
     }
     state.confirmed ??= [];
     if (!state.confirmed.includes(key)) state.confirmed.push(key);

@@ -49,3 +49,14 @@ test('timeout e JSON inválido podem recuperar em operação idempotente', async
   assert.equal((await x.request('x', {}, { retrySafe: true })).body.ok, true);
   assert.equal(x.calls.length, 3);
 });
+
+test('apenas um conflito idempotente pode informar um prazo de até dez minutos', async () => {
+  for (const [status, seconds, safe, expected] of [
+    [409, '600', true, 601000], [409, '2', true, 3000],
+    [409, '601', true], [409, '0', true], [409, 'bad', true], [409, '2', false], [429, '2', true],
+  ]) {
+    const x = setup([new Response('private', { status, headers: { 'retry-after': seconds } })], { now: () => 1000 });
+    assert.equal((await x.request('x', {}, { retrySafe: safe })).retryAt, expected);
+    assert.equal(x.calls.length, 1);
+  }
+});
